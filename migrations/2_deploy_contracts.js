@@ -1,5 +1,5 @@
-const MemoryToken = artifacts.require("MemoryToken");
+const FarmGame = artifacts.require("FarmGame");
 
 module.exports = function(deployer) {
-  deployer.deploy(MemoryToken);
+  deployer.deploy(FarmGame);
 };

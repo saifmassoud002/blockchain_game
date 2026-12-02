@@ -1,254 +1,293 @@
-import React, { Component } from 'react';
+import React, { Component } from 'react'
 import Web3 from 'web3'
-import './App.css';
-import MemoryToken from '../abis/MemoryToken.json'
-import brain from '../brain.png'
+import './App.css'
+import FarmGame from '../abis/FarmGame.json'
 
-const CARD_ARRAY = [
-  {
-    name: 'fries',
-    img: '/images/fries.png'
-  },
-  {
-    name: 'cheeseburger',
-    img: '/images/cheeseburger.png'
-  },
-  {
-    name: 'ice-cream',
-    img: '/images/ice-cream.png'
-  },
-  {
-    name: 'pizza',
-    img: '/images/pizza.png'
-  },
-  {
-    name: 'milkshake',
-    img: '/images/milkshake.png'
-  },
-  {
-    name: 'hotdog',
-    img: '/images/hotdog.png'
-  },
-  {
-    name: 'fries',
-    img: '/images/fries.png'
-  },
-  {
-    name: 'cheeseburger',
-    img: '/images/cheeseburger.png'
-  },
-  {
-    name: 'ice-cream',
-    img: '/images/ice-cream.png'
-  },
-  {
-    name: 'pizza',
-    img: '/images/pizza.png'
-  },
-  {
-    name: 'milkshake',
-    img: '/images/milkshake.png'
-  },
-  {
-    name: 'hotdog',
-    img: '/images/hotdog.png'
-  }
-]
+const CROPS = { 1: 'Wheat 🌾', 2: 'Corn 🌽' }
+const GROWTH_TIME = 60 // seconds, same value as in the contract
+// maximum gas per transaction (only the gas used is paid). The default of this
+// web3 version (90000) is too low for listings, which need about 165000.
+const GAS_LIMIT = 300000
+
+let utils // web3 helpers, set once connected
+
+// the amount typed in ETH, converted to wei
+const toWei = (value) => utils.toWei(value.trim() || '0', 'ether')
+const toEth = (wei) => utils.fromWei(wei.toString(), 'ether')
+const short = (address) => address.slice(0, 6) + '...' + address.slice(-4)
 
 class App extends Component {
-
-  async componentWillMount() {
-    await this.loadWeb3()
-    await this.loadBlockchainData()
-    this.setState({ cardArray: CARD_ARRAY.sort(() => 0.5 - Math.random()) })
+  state = {
+    account: '',
+    admin: '',
+    farm: null,
+    loaded: false,
+    plotPrice: '0',
+    plots: [],
+    inventory: {},
+    listings: [],
+    balance: '0',
+    message: 'Connecting...',
+    busy: false,
+    now: Math.floor(Date.now() / 1000)
   }
 
-  async loadWeb3() {
-    if (window.ethereum) {
-      window.web3 = new Web3(window.ethereum)
-      await window.ethereum.enable()
-    }
-    else if (window.web3) {
-      window.web3 = new Web3(window.web3.currentProvider)
-    }
-    else {
-      window.alert('Non-Ethereum browser detected. You should consider trying MetaMask!')
+  async componentDidMount() {
+    // updates the growth countdowns every second
+    this.timer = setInterval(() => this.setState({ now: Math.floor(Date.now() / 1000) }), 1000)
+    try {
+      await this.connect()
+    } catch (error) {
+      this.setState({ message: 'Could not connect: ' + error.message })
     }
   }
 
-  async loadBlockchainData() {
-    const web3 = window.web3
-    const accounts = await web3.eth.getAccounts()
-    this.setState({ account: accounts[0] })
+  componentWillUnmount() {
+    clearInterval(this.timer)
+  }
 
-    // Load smart contract
-    const networkId = await web3.eth.net.getId()
-    const networkData = MemoryToken.networks[networkId]
-    if(networkData) {
-      const abi = MemoryToken.abi
-      const address = networkData.address
-      const token = new web3.eth.Contract(abi, address)
-      this.setState({ token })
-      const totalSupply = await token.methods.totalSupply().call()
-      this.setState({ totalSupply })
-      // Load Tokens
-      let balanceOf = await token.methods.balanceOf(accounts[0]).call()
-      for (let i = 0; i < balanceOf; i++) {
-        let id = await token.methods.tokenOfOwnerByIndex(accounts[0], i).call()
-        let tokenURI = await token.methods.tokenURI(id).call()
-        this.setState({
-          tokenURIs: [...this.state.tokenURIs, tokenURI]
+  async connect() {
+    if (!window.ethereum) {
+      this.setState({ message: 'Install MetaMask to play.' })
+      return
+    }
+    await window.ethereum.enable()
+    // by default this web3 version waits for 24 blocks, which never happens on Ganache
+    this.web3 = new Web3(window.ethereum, null, { transactionConfirmationBlocks: 1 })
+    utils = this.web3.utils
+    if (window.ethereum.on) {
+      window.ethereum.on('accountsChanged', () => window.location.reload())
+      window.ethereum.on('chainChanged', () => window.location.reload())
+    }
+
+    const accounts = await this.web3.eth.getAccounts()
+    const networkId = await this.web3.eth.net.getId()
+    const network = FarmGame.networks[networkId]
+    if (!network) {
+      this.setState({ message: 'FarmGame is not deployed on this network.' })
+      return
+    }
+    const farm = new this.web3.eth.Contract(FarmGame.abi, network.address, {
+      transactionConfirmationBlocks: 1
+    })
+    this.setState({ account: accounts[0], farm, message: '' })
+    await this.load()
+  }
+
+  // reads everything from the contract (free, no transaction)
+  async load() {
+    const { farm, account } = this.state
+    const admin = await farm.methods.admin().call()
+    const plotPrice = await farm.methods.plotPrice().call()
+    const balance = await this.web3.eth.getBalance(farm.options.address)
+
+    const plots = []
+    const plotCount = Number(await farm.methods.plotCount().call())
+    for (let id = 0; id < plotCount; id++) {
+      const plot = await farm.methods.plots(id).call()
+      plots.push({
+        id,
+        owner: plot.owner,
+        crop: Number(plot.crop),
+        plantedAt: Number(plot.plantedAt),
+        listed: plot.listed
+      })
+    }
+
+    const inventory = {}
+    for (const crop of Object.keys(CROPS)) {
+      inventory[crop] = Number(await farm.methods.inventory(account, crop).call())
+    }
+
+    const listings = []
+    const listingCount = Number(await farm.methods.listingCount().call())
+    for (let id = 0; id < listingCount; id++) {
+      const listing = await farm.methods.listings(id).call()
+      if (listing.active) {
+        listings.push({
+          id,
+          seller: listing.seller,
+          isPlot: listing.isPlot,
+          plotId: Number(listing.plotId),
+          crop: Number(listing.crop),
+          amount: Number(listing.amount),
+          price: listing.price.toString()
         })
       }
-    } else {
-      alert('Smart contract not deployed to detected network.')
+    }
+
+    this.setState({ admin, plotPrice: plotPrice.toString(), balance, plots, inventory, listings, loaded: true })
+  }
+
+  // sends one transaction, then reloads the page data
+  async send(buildMethod, value) {
+    this.setState({ busy: true, message: 'Confirm the transaction in MetaMask...' })
+    try {
+      const options = { from: this.state.account, gas: GAS_LIMIT }
+      if (value) options.value = value
+      await buildMethod(this.state.farm.methods).send(options)
+      await this.load()
+      this.setState({ message: 'Done.' })
+    } catch (error) {
+      this.setState({ message: 'Transaction failed: ' + error.message.split('\n')[0] })
+    }
+    this.setState({ busy: false })
+  }
+
+  // reads the form fields and runs the action with them
+  submit = (action) => (event) => {
+    event.preventDefault()
+    const form = event.target
+    try {
+      action(name => form.elements[name].value)
+    } catch (error) {
+      this.setState({ message: 'Invalid value: ' + error.message })
     }
   }
 
-  chooseImage = (cardId) => {
-    cardId = cardId.toString()
-    if(this.state.cardsWon.includes(cardId)) {
-      return window.location.origin + '/images/white.png'
-    }
-    else if(this.state.cardsChosenId.includes(cardId)) {
-      return CARD_ARRAY[cardId].img
-    } else {
-      return window.location.origin + '/images/blank.png'
-    }
-  }
+  renderPlot(plot) {
+    const { busy, now } = this.state
+    const remaining = plot.plantedAt + GROWTH_TIME - now
 
-  flipCard = async (cardId) => {
-    let alreadyChosen = this.state.cardsChosen.length
-
-    this.setState({
-      cardsChosen: [...this.state.cardsChosen, this.state.cardArray[cardId].name],
-      cardsChosenId: [...this.state.cardsChosenId, cardId]
-    })
-
-    if (alreadyChosen === 1) {
-      setTimeout(this.checkForMatch, 100)
-    }
-  }
-
-
-  checkForMatch = async () => {
-    const optionOneId = this.state.cardsChosenId[0]
-    const optionTwoId = this.state.cardsChosenId[1]
-
-    if(optionOneId == optionTwoId) {
-      alert('You have clicked the same image!')
-    } else if (this.state.cardsChosen[0] === this.state.cardsChosen[1]) {
-      alert('You found a match')
-      this.state.token.methods.mint(
-        this.state.account,
-        window.location.origin + CARD_ARRAY[optionOneId].img.toString()
+    let content
+    if (plot.listed) {
+      content = <p>For sale (see marketplace)</p>
+    } else if (plot.crop === 0) {
+      content = (
+        <div>
+          <div>
+            {Object.keys(CROPS).map(crop =>
+              <button key={crop} disabled={busy} onClick={() => this.send(m => m.plant(plot.id, crop))}>
+                Plant {CROPS[crop]}
+              </button>
+            )}
+          </div>
+          <form onSubmit={this.submit(get => {
+            const price = toWei(get('price'))
+            this.send(m => m.listPlot(plot.id, price))
+          })}>
+            <input name="price" placeholder="Price in ETH" required />
+            <button disabled={busy}>Sell plot</button>
+          </form>
+        </div>
       )
-      .send({ from: this.state.account })
-      .on('transactionHash', (hash) => {
-        this.setState({
-          cardsWon: [...this.state.cardsWon, optionOneId, optionTwoId],
-          tokenURIs: [...this.state.tokenURIs, CARD_ARRAY[optionOneId].img]
-        })
-      })
     } else {
-      alert('Sorry, try again')
+      content = (
+        <div>
+          <p>{CROPS[plot.crop]} {remaining > 0 ? `ready in ${remaining}s` : 'is ready'}</p>
+          <button disabled={busy || remaining > 0} onClick={() => this.send(m => m.harvest(plot.id))}>
+            Harvest
+          </button>
+        </div>
+      )
     }
-    this.setState({
-      cardsChosen: [],
-      cardsChosenId: []
-    })
-    if (this.state.cardsWon.length === CARD_ARRAY.length) {
-      alert('Congratulations! You found them all!')
-    }
+
+    return (
+      <div className="card-box" key={plot.id}>
+        <h3>Plot #{plot.id}</h3>
+        {content}
+      </div>
+    )
   }
 
-  constructor(props) {
-    super(props)
-    this.state = {
-      account: '0x0',
-      token: null,
-      totalSupply: 0,
-      tokenURIs: [],
-      cardArray: [],
-      cardsChosen: [],
-      cardsChosenId: [],
-      cardsWon: []
-    }
+  renderListing(listing) {
+    const { account, busy } = this.state
+    const mine = listing.seller === account
+    const item = listing.isPlot
+      ? `Plot #${listing.plotId}`
+      : `${listing.amount} x ${CROPS[listing.crop]}`
+
+    return (
+      <tr key={listing.id}>
+        <td>{item}</td>
+        <td>{toEth(listing.price)} ETH</td>
+        <td>{mine ? 'You' : short(listing.seller)}</td>
+        <td>
+          {mine
+            ? <button disabled={busy} onClick={() => this.send(m => m.cancelListing(listing.id))}>Cancel</button>
+            : <button disabled={busy} onClick={() => this.send(m => m.buyListing(listing.id), listing.price)}>Buy</button>
+          }
+        </td>
+      </tr>
+    )
+  }
+
+  renderFarm() {
+    const { account, admin, plots, inventory, listings, plotPrice, balance, busy } = this.state
+    const myPlots = plots.filter(plot => plot.owner === account)
+
+    return (
+      <div>
+        <section>
+          <h2>My plots</h2>
+          <button disabled={busy} onClick={() => this.send(m => m.buyPlot(), plotPrice)}>
+            Buy a plot ({toEth(plotPrice)} ETH)
+          </button>
+          <div className="cards">{myPlots.map(plot => this.renderPlot(plot))}</div>
+        </section>
+
+        <section>
+          <h2>My inventory</h2>
+          <div className="cards">
+            {Object.keys(CROPS).map(crop =>
+              <div className="card-box" key={crop}>
+                <h3>{CROPS[crop]}: {inventory[crop] || 0}</h3>
+                <form onSubmit={this.submit(get => {
+                  const amount = get('amount')
+                  const price = toWei(get('price'))
+                  this.send(m => m.listCrop(crop, amount, price))
+                })}>
+                  <input name="amount" type="number" min="1" placeholder="Amount" required />
+                  <input name="price" placeholder="Total price in ETH" required />
+                  <button disabled={busy || !inventory[crop]}>Sell</button>
+                </form>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section>
+          <h2>Marketplace</h2>
+          {listings.length === 0
+            ? <p>Nothing for sale.</p>
+            : <table>
+                <thead><tr><th>Item</th><th>Price</th><th>Seller</th><th></th></tr></thead>
+                <tbody>{listings.map(listing => this.renderListing(listing))}</tbody>
+              </table>
+          }
+        </section>
+
+        {account === admin &&
+          <section>
+            <h2>Admin</h2>
+            <p>Collected: {toEth(balance)} ETH</p>
+            <button disabled={busy} onClick={() => this.send(m => m.withdraw())}>Withdraw</button>
+            <form onSubmit={this.submit(get => {
+              const price = toWei(get('price'))
+              this.send(m => m.setPlotPrice(price))
+            })}>
+              <input name="price" placeholder="New plot price in ETH" required />
+              <button disabled={busy}>Set price</button>
+            </form>
+          </section>
+        }
+      </div>
+    )
   }
 
   render() {
+    const { account, loaded, message } = this.state
     return (
-      <div>
-        <nav className="navbar navbar-dark fixed-top bg-dark flex-md-nowrap p-0 shadow">
-          <a
-            className="navbar-brand col-sm-3 col-md-2 mr-0"
-            href="http://www.dappuniversity.com/bootcamp"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-          <img src={brain} width="30" height="30" className="d-inline-block align-top" alt="" />
-          &nbsp; Memory Tokens
-          </a>
-          <ul className="navbar-nav px-3">
-            <li className="nav-item text-nowrap d-none d-sm-none d-sm-block">
-              <small className="text-muted"><span id="account">{this.state.account}</span></small>
-            </li>
-          </ul>
-        </nav>
-        <div className="container-fluid mt-5">
-          <div className="row">
-            <main role="main" className="col-lg-12 d-flex text-center">
-              <div className="content mr-auto ml-auto">
-                <h1 className="d-4">Start matching now!</h1>
-
-                <div className="grid mb-4" >
-
-                  { this.state.cardArray.map((card, key) => {
-                    return(
-                      <img
-                        key={key}
-                        src={this.chooseImage(key)}
-                        data-id={key}
-                        onClick={(event) => {
-                          let cardId = event.target.getAttribute('data-id')
-                          if(!this.state.cardsWon.includes(cardId.toString())) {
-                            this.flipCard(cardId)
-                          }
-                        }}
-                      />
-                    )
-                  })}
-
-
-                </div>
-
-                <div>
-
-                  <h5>Tokens Collected:<span id="result">&nbsp;{this.state.tokenURIs.length}</span></h5>
-
-                  <div className="grid mb-4" >
-
-                    { this.state.tokenURIs.map((tokenURI, key) => {
-                      return(
-                        <img
-                          key={key}
-                          src={tokenURI}
-                        />
-                      )
-                    })}
-
-                  </div>
-
-                </div>
-
-              </div>
-
-            </main>
-          </div>
-        </div>
-      </div>
-    );
+      <main>
+        <header>
+          <h1>BlockFarm</h1>
+          <small>{account}</small>
+        </header>
+        {message && <p className="message">{message}</p>}
+        {loaded && this.renderFarm()}
+      </main>
+    )
   }
 }
 
-export default App;
+export default App

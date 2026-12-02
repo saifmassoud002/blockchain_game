@@ -1,8 +1,56 @@
-/* Styles go here */
+main {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 16px;
+}
 
-.token {
-  height: 150px;
-  width: 150px;
-  border-radius: 50%;
-  display: inline-block;
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  border-bottom: 3px solid #4a7c3a;
+}
+
+section {
+  margin-top: 24px;
+}
+
+.message {
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: #fff6d5;
+  word-break: break-word;
+}
+
+.cards {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.card-box {
+  width: 260px;
+  margin: 8px 8px 0 0;
+  padding: 12px;
+  border: 1px solid #c9d8c2;
+  border-radius: 6px;
+}
+
+button,
+input {
+  margin: 4px 4px 0 0;
+}
+
+input {
+  max-width: 100%;
+}
+
+table {
+  width: 100%;
+}
+
+td,
+th {
+  padding: 4px 8px;
+  border-bottom: 1px solid #ddd;
 }
