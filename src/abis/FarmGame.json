@@ -18664,9 +18664,17 @@
     "name": "solc",
     "version": "0.5.16+commit.9c3226ce.Emscripten.clang"
   },
-  "networks": {},
+  "networks": {
+    "5777": {
+      "events": {},
+      "links": {},
+      "address": "0xDD7e7B6fd34488A3382AB4763eB1fE00Af13eb9B",
+      "transactionHash": "0x5c3038323c82643ba8ca87d5632c5c2afa0ab42217edaeab6810a228f66cf59b"
+    }
+  },
   "schemaVersion": "3.4.16",
-  "updatedAt": "2026-12-02T18:39:55.659Z",
+  "updatedAt": "2026-12-02T23:45:20.802Z",
+  "networkType": "ethereum",
   "devdoc": {
     "methods": {}
   },

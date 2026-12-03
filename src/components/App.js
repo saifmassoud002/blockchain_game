@@ -64,7 +64,9 @@ class App extends Component {
     const networkId = await this.web3.eth.net.getId()
     const network = FarmGame.networks[networkId]
     if (!network) {
-      this.setState({ message: 'FarmGame is not deployed on this network.' })
+      this.setState({
+        message: `FarmGame is not deployed on network ${networkId}. In MetaMask, select your local network (RPC http://127.0.0.1:7545, chain ID 1337).`
+      })
       return
     }
     const farm = new this.web3.eth.Contract(FarmGame.abi, network.address, {

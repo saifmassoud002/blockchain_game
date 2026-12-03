@@ -1475,12 +1475,13 @@
     "5777": {
       "events": {},
       "links": {},
-      "address": "0xF812CF09cb36186Bdc01333168071ba7C800c92D",
-      "transactionHash": "0xd231751cea9ace4dd505b63ed5cc2171286a2b28387197ad24063b2bb737cdf3"
+      "address": "0x80f55d7010eE5743C5eF25c7A16344541ae88191",
+      "transactionHash": "0x4cfe1b3132e9fbdcca4d9d93f752efa4de3d74ebb12c3dba5f525ea05af0edc7"
     }
   },
   "schemaVersion": "3.4.16",
-  "updatedAt": "2026-12-02T18:39:55.672Z",
+  "updatedAt": "2026-12-02T23:45:20.811Z",
+  "networkType": "ethereum",
   "devdoc": {
     "methods": {}
   },

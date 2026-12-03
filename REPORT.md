@@ -149,9 +149,10 @@ Use these keys only locally.
 ### Step 6: Start the web page
 
 ```powershell
-$env:NODE_OPTIONS="--openssl-legacy-provider"
 npm start
 ```
+
+The `start` script already includes `--openssl-legacy-provider`, which this old React setup needs on recent Node.js versions.
 
 Open `http://localhost:3000`.
 
@@ -198,7 +199,7 @@ The screenshots below come from an automated test run that used a stand-in for M
 
 | Problem | Fix |
 |---|---|
-| `ERR_OSSL_EVP_UNSUPPORTED` | Set `NODE_OPTIONS` as in step 6. |
+| `ERR_OSSL_EVP_UNSUPPORTED` | Use `npm start`, not `react-scripts start`. Check the `start` script in `package.json` has `--openssl-legacy-provider`. |
 | "FarmGame is not deployed on this network" | Run step 4, check the MetaMask network. Needed after each Ganache restart. |
 | Port already in use | Close the other Ganache or web app. |
 | Transactions stuck after restarting Ganache | Clear the account's activity data in MetaMask. |
