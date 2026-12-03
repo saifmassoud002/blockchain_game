@@ -4,7 +4,7 @@ Custom project, built with the same tools as the Pet Shop tutorial (Truffle, Gan
 
 ## 1. Objective
 
-A simple farming game. Players buy land plots, plant crops, harvest them after 60 seconds, and sell crops or plots to other players for ETH.
+A simple farming game. Players buy land plots and crops. A crop can be sold to another player, or planted: after 60 seconds the harvest pays back its 0.01 ETH price plus 0.02 ETH of interest. All ETH is test ETH on a local blockchain.
 
 **Why use a blockchain?**
 
@@ -20,18 +20,19 @@ A simple farming game. Players buy land plots, plant crops, harvest them after 6
 
 | Actor | Role |
 |---|---|
-| Farmer | Buys plots, plants, harvests, sells. |
+| Farmer | Buys plots and crops, plants, harvests, sells. Starts the demo with 0.05 test ETH. |
 | Buyer | Buys crops or plots from other players. |
-| Admin | The account that deployed the contract. Sets the plot price and withdraws plot sales. |
+| Admin | The account that deployed the contract. Funds the reward pool, sets the plot price and withdraws the ETH that is not promised. |
 
 ## 3. Key features
 
 - Connect with MetaMask
 - Buy a plot
-- Plant wheat or corn
-- Harvest after 60 seconds
+- Buy wheat or corn (0.01 ETH)
+- Plant a crop on a plot
+- Harvest after 60 seconds and receive 0.03 ETH
 - Sell crops or plots, or cancel a listing
-- See your plots and inventory
+- See your wallet, plots and crops
 - Admin panel
 
 ## 4. One transaction per participant
@@ -39,11 +40,12 @@ A simple farming game. Players buy land plots, plant crops, harvest them after 6
 | Participant | Transaction | Effect |
 |---|---|---|
 | Farmer | `buyPlot()` (pays ETH) | Becomes owner of a new plot |
-| Farmer | `plant(plotId, crop)` | Starts the growth timer |
-| Farmer | `harvest(plotId)` | Adds one crop to the inventory |
+| Farmer | `buyCrop(crop)` (pays 0.01 ETH) | Adds one crop to the inventory |
+| Farmer | `plant(plotId, crop)` | Uses the crop, reserves 0.03 ETH, starts the timer |
+| Farmer | `harvest(plotId)` | Receives 0.03 ETH |
 | Farmer | `listCrop(...)` / `listPlot(...)` | Puts an item on the market |
 | Buyer | `buyListing(listingId)` (pays ETH) | Receives the item, seller is paid |
-| Admin | `setPlotPrice(price)` / `withdraw()` | Changes the price, collects ETH |
+| Admin | `fund()` (pays ETH) / `setPlotPrice(price)` / `withdraw()` | Fills the pool, changes the price, collects free ETH |
 
 Each transaction costs gas. Reading data is free.
 
@@ -77,10 +79,25 @@ One contract, `src/contracts/FarmGame.sol`. `Migrations.sol` is only used by Tru
 | `inventory` | number of each crop per wallet |
 | `listings` | seller, crop or plot, price, active or not |
 | `plotPrice` | 0.01 ETH at deployment |
+| `reserved` | ETH promised to crops that are growing |
+
+**Where the interest comes from**
+
+A contract cannot create ETH. Harvests are paid from the ETH the contract holds: the admin's deposits (`fund()`), plus plot and crop purchases.
+
+| Step (new player) | ETH |
+|---|---|
+| Start | 0.05 |
+| Buy a plot | -0.01 |
+| Buy a crop | -0.01 |
+| Harvest | +0.03 |
+| End, before gas fees | 0.06 |
 
 **Protections**
 
 - Only the owner can plant, harvest or sell a plot.
+- Planting is refused if the contract cannot pay the harvest.
+- The admin cannot withdraw ETH promised to growing crops.
 - No harvest before 60 seconds, and no double harvest.
 - No planting over a growing crop or on a listed plot.
 - Listed crops are held by the contract, so they cannot be sold twice.
@@ -123,7 +140,7 @@ ganache --port 7545 --chain.networkId 5777 --miner.blockTime 5
 truffle test --network test
 ```
 
-Expected: **22 passing**. These tests use their own temporary chain, so Ganache is not needed for them. A warning about `µWS` is harmless.
+Expected: **30 passing**. These tests use their own temporary chain, so Ganache is not needed for them. A warning about `µWS` is harmless.
 
 *[Screenshot: tests]*
 
@@ -137,10 +154,20 @@ The first account becomes the admin. The address is saved in `src/abis/FarmGame.
 
 *[Screenshot: migration]*
 
+Then prepare the demo accounts:
+
+```powershell
+truffle exec scripts/setup-demo.js
+```
+
+It gives the 2nd and 3rd Ganache accounts exactly **0.05 ETH** and puts **1 ETH** in the reward pool. It only runs on the local chain (ID 1337). Run it after every deployment.
+
+*[Screenshot: setup output]*
+
 ### Step 5: Set up MetaMask
 
 1. Add a network: RPC `http://127.0.0.1:7545`, chain ID `1337`, currency `ETH`.
-2. Import two or three private keys printed by Ganache. The first one is the admin.
+2. Import the first three private keys printed by Ganache. The first is the admin, the second and third are the players with 0.05 ETH.
 
 Use these keys only locally.
 
@@ -160,10 +187,11 @@ Open `http://localhost:3000`.
 
 ### Step 7: Demo scenario
 
-1. Farmer: buy a plot, plant wheat, wait 60 seconds, harvest.
-2. Farmer: sell the wheat.
-3. Buyer: switch account in MetaMask and buy it.
-4. Admin: switch to the first account and withdraw.
+1. Farmer: buy a plot and two wheat crops.
+2. Farmer: plant one, wait 60 seconds, harvest: +0.03 ETH.
+3. Farmer: put the other crop up for sale.
+4. Buyer: switch account in MetaMask and buy it.
+5. Admin: switch to the first account, fund or withdraw.
 
 The screenshots below come from an automated test run that used a stand-in for MetaMask.
 
@@ -171,7 +199,7 @@ The screenshots below come from an automated test run that used a stand-in for M
 
 ![Plot bought](docs/screenshots/1-plot-bought.png)
 
-**Wheat is growing**
+**A planted crop is growing**
 
 ![Wheat growing](docs/screenshots/2-growing.png)
 
@@ -200,6 +228,7 @@ The screenshots below come from an automated test run that used a stand-in for M
 | Problem | Fix |
 |---|---|
 | `ERR_OSSL_EVP_UNSUPPORTED` | Use `npm start`, not `react-scripts start`. Check the `start` script in `package.json` has `--openssl-legacy-provider`. |
+| "The reward pool is too low" | Run `truffle exec scripts/setup-demo.js`, or fund it from the admin panel. |
 | "FarmGame is not deployed on this network" | Run step 4, check the MetaMask network. Needed after each Ganache restart. |
 | Port already in use | Close the other Ganache or web app. |
 | Transactions stuck after restarting Ganache | Clear the account's activity data in MetaMask. |
@@ -210,15 +239,15 @@ Sepolia (public test network) was left out of this version.
 
 ## 8. Testing
 
-`test/FarmGame.test.js` has 22 tests: buying plots, planting and harvesting, selling crops, selling plots, and admin rights.
+`test/FarmGame.test.js` has 30 tests: buying plots and crops, planting and harvesting, the reward pool, selling crops, selling plots, and admin rights.
 
-The web page was checked once with an automated browser walkthrough of the demo scenario (buy, plant, harvest, list, cancel, buy, set price, withdraw). That script is not part of the repository.
+The web page was checked once with an automated browser walkthrough of the demo scenario (buy, plant, harvest, list, cancel, buy, fund, set price, withdraw). That script is not part of the repository.
 
 ## 9. Limitations and improvements
 
 | Limitation | Possible improvement |
 |---|---|
-| Crops are free to grow and have no use except being sold. | Add seed prices or crafting. |
+| The guaranteed 0.02 ETH profit empties the pool over time. It is acceptable for a test game only. | Pay rewards from real game income, or let players set the value of harvests. |
 | Plots are not NFTs, so wallets do not display them. | Use ERC-721. |
 | The page reads every plot and listing one by one. | Use events or an indexer. |
 | Not deployed on a public network. | Deploy to Sepolia and verify on Etherscan. |

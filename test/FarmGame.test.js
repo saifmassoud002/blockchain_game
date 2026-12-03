@@ -31,13 +31,11 @@ contract('FarmGame', ([admin, farmer, buyer]) => {
     price = await game.plotPrice()
   })
 
-  // buys plot 0, grows one crop on it and harvests it
-  const growOne = async (crop) => {
-    await game.buyPlot({ from: farmer, value: price })
-    await game.plant(0, crop, { from: farmer })
-    await wait(61)
-    await game.harvest(0, { from: farmer })
-  }
+  const seedPrice = toBN(web3.utils.toWei('0.01', 'ether'))
+  const payout = toBN(web3.utils.toWei('0.03', 'ether')) // seed price + 0.02 interest
+  const oneEther = web3.utils.toWei('1', 'ether')
+
+  const buyCrop = (crop, from = farmer) => game.buyCrop(crop, { from, value: seedPrice })
 
   const count = async (owner, crop) => (await game.inventory(owner, crop)).toString()
 
@@ -59,17 +57,57 @@ contract('FarmGame', ([admin, farmer, buyer]) => {
     })
   })
 
-  describe('planting and harvesting', () => {
-    beforeEach(async () => {
-      await game.buyPlot({ from: farmer, value: price })
+  describe('buying crops', () => {
+    it('adds the crop to the inventory', async () => {
+      await buyCrop(CORN)
+      assert.equal(await count(farmer, CORN), '1')
     })
 
-    it('adds the crop to the inventory after 60 seconds', async () => {
+    it('rejects a low payment and unknown crops', async () => {
+      await game.buyCrop(WHEAT, { from: farmer, value: 1 }).should.be.rejectedWith('Not enough ETH')
+      await game.buyCrop(0, { from: farmer, value: seedPrice }).should.be.rejectedWith('Unknown crop')
+      await game.buyCrop(3, { from: farmer, value: seedPrice }).should.be.rejectedWith('Unknown crop')
+    })
+
+    it('refunds the extra ETH', async () => {
+      await game.buyCrop(WHEAT, { from: farmer, value: seedPrice.mul(toBN(3)) })
+      assert.equal((await balanceOf(game.address)).toString(), seedPrice.toString())
+    })
+  })
+
+  describe('planting and harvesting', () => {
+    beforeEach(async () => {
+      await game.fund({ from: admin, value: oneEther })
+      await game.buyPlot({ from: farmer, value: price })
+      await buyCrop(WHEAT)
+      await buyCrop(CORN)
+    })
+
+    it('uses one crop from the inventory and reserves the payout', async () => {
+      await game.plant(0, CORN, { from: farmer })
+      assert.equal(await count(farmer, CORN), '0')
+      assert.equal((await game.reserved()).toString(), payout.toString())
+    })
+
+    it('pays 0.03 ETH on harvest after 60 seconds', async () => {
       await game.plant(0, CORN, { from: farmer })
       await wait(61)
-      await game.harvest(0, { from: farmer })
-      assert.equal(await count(farmer, CORN), '1')
+      const before = await balanceOf(farmer)
+      const result = await game.harvest(0, { from: farmer })
+      const tx = await web3.eth.getTransaction(result.tx)
+      const gasPaid = toBN(result.receipt.effectiveGasPrice || tx.gasPrice).mul(toBN(result.receipt.gasUsed))
+
+      assert.equal((await balanceOf(farmer)).sub(before).add(gasPaid).toString(), payout.toString())
+      assert.equal((await game.reserved()).toString(), '0')
       assert.equal((await game.plots(0)).crop.toString(), '0')
+      assert.equal(await count(farmer, CORN), '0')
+    })
+
+    it('rejects planting a crop you do not have', async () => {
+      await game.plant(0, WHEAT, { from: farmer })
+      await wait(61)
+      await game.harvest(0, { from: farmer })
+      await game.plant(0, WHEAT, { from: farmer }).should.be.rejectedWith('Not enough crops')
     })
 
     it('rejects an early harvest', async () => {
@@ -106,9 +144,35 @@ contract('FarmGame', ([admin, farmer, buyer]) => {
     })
   })
 
+  describe('reward pool', () => {
+    beforeEach(async () => {
+      await game.buyPlot({ from: farmer, value: price })
+      await buyCrop(WHEAT)
+    })
+
+    it('refuses planting when it cannot pay the harvest', async () => {
+      // the contract holds 0.02 ETH (plot + crop), less than the 0.03 payout
+      await game.plant(0, WHEAT, { from: farmer }).should.be.rejectedWith('Pool too low')
+    })
+
+    it('keeps the promised ETH when the admin withdraws', async () => {
+      await game.fund({ from: admin, value: oneEther })
+      await game.plant(0, WHEAT, { from: farmer })
+      await game.withdraw({ from: admin })
+      assert.equal((await balanceOf(game.address)).toString(), payout.toString())
+      await wait(61)
+      await game.harvest(0, { from: farmer })
+      assert.equal((await balanceOf(game.address)).toString(), '0')
+    })
+
+    it('can only be funded by the admin', async () => {
+      await game.fund({ from: farmer, value: 1 }).should.be.rejectedWith('Only admin')
+    })
+  })
+
   describe('selling crops', () => {
     beforeEach(async () => {
-      await growOne(WHEAT)
+      await buyCrop(WHEAT)
     })
 
     it('holds the listed crop so it cannot be sold twice', async () => {
@@ -125,8 +189,8 @@ contract('FarmGame', ([admin, farmer, buyer]) => {
 
       assert.equal(await count(buyer, WHEAT), '1')
       assert.equal((await balanceOf(farmer)).sub(before).toString(), salePrice)
-      // only the plot sale stays in the contract: the extra was refunded
-      assert.equal((await balanceOf(game.address)).toString(), price.toString())
+      // only the first crop purchase stays in the contract: the extra was refunded
+      assert.equal((await balanceOf(game.address)).toString(), seedPrice.toString())
     })
 
     it('rejects a second purchase', async () => {
@@ -159,13 +223,16 @@ contract('FarmGame', ([admin, farmer, buyer]) => {
 
   describe('selling plots', () => {
     beforeEach(async () => {
+      await game.fund({ from: admin, value: oneEther })
       await game.buyPlot({ from: farmer, value: price })
+      await buyCrop(WHEAT)
     })
 
     it('transfers the plot to the buyer', async () => {
       await game.listPlot(0, salePrice, { from: farmer })
       await game.buyListing(0, { from: buyer, value: salePrice })
       assert.equal((await game.plots(0)).owner, buyer)
+      await buyCrop(WHEAT, buyer)
       await game.plant(0, WHEAT, { from: buyer })
     })
 

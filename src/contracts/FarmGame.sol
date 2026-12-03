@@ -4,6 +4,9 @@ contract FarmGame {
     // Crop types: 0 = empty plot, 1 = wheat, 2 = corn
     uint8 public constant CROP_TYPES = 2;
     uint256 public constant GROWTH_TIME = 60; // seconds
+    uint256 public constant SEED_PRICE = 0.01 ether; // price of one crop
+    uint256 public constant REWARD = 0.02 ether;     // interest earned by planting it
+    uint256 public constant PAYOUT = SEED_PRICE + REWARD; // paid at harvest
 
     struct Plot {
         address owner;
@@ -24,13 +27,15 @@ contract FarmGame {
 
     address payable public admin;
     uint256 public plotPrice = 0.01 ether;
+    uint256 public reserved; // ETH promised to crops that are growing
     Plot[] public plots;
     Listing[] public listings;
     mapping(address => mapping(uint8 => uint256)) public inventory;
 
     event PlotBought(address indexed owner, uint256 plotId);
+    event CropBought(address indexed owner, uint8 crop);
     event Planted(address indexed owner, uint256 plotId, uint8 crop);
-    event Harvested(address indexed owner, uint256 plotId, uint8 crop);
+    event Harvested(address indexed owner, uint256 plotId, uint8 crop, uint256 payout);
     event Listed(address indexed seller, uint256 listingId);
     event Cancelled(uint256 listingId);
     event Sold(address indexed seller, address indexed buyer, uint256 listingId);
@@ -58,11 +63,25 @@ contract FarmGame {
         refund(plotPrice);
     }
 
+    function buyCrop(uint8 crop) public payable {
+        require(crop >= 1 && crop <= CROP_TYPES, "Unknown crop");
+        require(msg.value >= SEED_PRICE, "Not enough ETH");
+        inventory[msg.sender][crop] += 1;
+        emit CropBought(msg.sender, crop);
+        refund(SEED_PRICE);
+    }
+
+    // uses one crop from the inventory and reserves its payout
     function plant(uint256 plotId, uint8 crop) public onlyPlotOwner(plotId) {
         Plot storage plot = plots[plotId];
         require(!plot.listed, "Plot is listed");
         require(plot.crop == 0, "Plot is busy");
         require(crop >= 1 && crop <= CROP_TYPES, "Unknown crop");
+        require(inventory[msg.sender][crop] > 0, "Not enough crops");
+        // never promise more than the contract can pay
+        require(address(this).balance >= reserved + PAYOUT, "Pool too low");
+        inventory[msg.sender][crop] -= 1;
+        reserved += PAYOUT;
         plot.crop = crop;
         plot.plantedAt = block.timestamp;
         emit Planted(msg.sender, plotId, crop);
@@ -75,8 +94,9 @@ contract FarmGame {
         require(block.timestamp >= plot.plantedAt + GROWTH_TIME, "Not ready");
         plot.crop = 0;
         plot.plantedAt = 0;
-        inventory[msg.sender][crop] += 1;
-        emit Harvested(msg.sender, plotId, crop);
+        reserved -= PAYOUT;
+        emit Harvested(msg.sender, plotId, crop, PAYOUT);
+        msg.sender.transfer(PAYOUT);
     }
 
     // ---------- Marketplace ----------
@@ -138,8 +158,13 @@ contract FarmGame {
         plotPrice = newPrice;
     }
 
+    // adds ETH to the reward pool
+    function fund() public payable onlyAdmin {
+    }
+
+    // everything except the ETH promised to growing crops
     function withdraw() public onlyAdmin {
-        admin.transfer(address(this).balance);
+        admin.transfer(address(this).balance - reserved);
     }
 
     // ---------- Helpers ----------

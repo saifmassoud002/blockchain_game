@@ -5,6 +5,9 @@ import FarmGame from '../abis/FarmGame.json'
 
 const CROPS = { 1: 'Wheat 🌾', 2: 'Corn 🌽' }
 const GROWTH_TIME = 60 // seconds, same value as in the contract
+// same values as in the contract, in wei
+const SEED_PRICE = '10000000000000000' // 0.01 ETH: price of one crop
+const PAYOUT = '30000000000000000' // 0.03 ETH: paid at harvest
 // maximum gas per transaction (only the gas used is paid). The default of this
 // web3 version (90000) is too low for listings, which need about 165000.
 const GAS_LIMIT = 300000
@@ -27,6 +30,8 @@ class App extends Component {
     inventory: {},
     listings: [],
     balance: '0',
+    reserved: '0',
+    wallet: '0',
     message: 'Connecting...',
     busy: false,
     now: Math.floor(Date.now() / 1000)
@@ -82,6 +87,8 @@ class App extends Component {
     const admin = await farm.methods.admin().call()
     const plotPrice = await farm.methods.plotPrice().call()
     const balance = await this.web3.eth.getBalance(farm.options.address)
+    const reserved = await farm.methods.reserved().call()
+    const wallet = await this.web3.eth.getBalance(account)
 
     const plots = []
     const plotCount = Number(await farm.methods.plotCount().call())
@@ -118,7 +125,8 @@ class App extends Component {
       }
     }
 
-    this.setState({ admin, plotPrice: plotPrice.toString(), balance, plots, inventory, listings, loaded: true })
+    this.setState({ admin, plotPrice: plotPrice.toString(), balance, plots, inventory, listings, loaded: true,
+      reserved: reserved.toString(), wallet })
   }
 
   // sends one transaction, then reloads the page data
@@ -147,8 +155,14 @@ class App extends Component {
     }
   }
 
+  // ETH in the contract that is not already promised to a growing crop
+  freePool() {
+    return utils.toBN(this.state.balance).sub(utils.toBN(this.state.reserved))
+  }
+
   renderPlot(plot) {
-    const { busy, now } = this.state
+    const { busy, now, inventory } = this.state
+    const poolTooLow = this.freePool().lt(utils.toBN(PAYOUT))
     const remaining = plot.plantedAt + GROWTH_TIME - now
 
     let content
@@ -159,11 +173,13 @@ class App extends Component {
         <div>
           <div>
             {Object.keys(CROPS).map(crop =>
-              <button key={crop} disabled={busy} onClick={() => this.send(m => m.plant(plot.id, crop))}>
+              <button key={crop} disabled={busy || poolTooLow || !inventory[crop]}
+                onClick={() => this.send(m => m.plant(plot.id, crop))}>
                 Plant {CROPS[crop]}
               </button>
             )}
           </div>
+          {poolTooLow && <p>The reward pool is too low: ask the admin to fund it.</p>}
           <form onSubmit={this.submit(get => {
             const price = toWei(get('price'))
             this.send(m => m.listPlot(plot.id, price))
@@ -178,7 +194,7 @@ class App extends Component {
         <div>
           <p>{CROPS[plot.crop]} {remaining > 0 ? `ready in ${remaining}s` : 'is ready'}</p>
           <button disabled={busy || remaining > 0} onClick={() => this.send(m => m.harvest(plot.id))}>
-            Harvest
+            Harvest (+{toEth(PAYOUT)} ETH)
           </button>
         </div>
       )
@@ -215,11 +231,12 @@ class App extends Component {
   }
 
   renderFarm() {
-    const { account, admin, plots, inventory, listings, plotPrice, balance, busy } = this.state
+    const { account, admin, plots, inventory, listings, plotPrice, balance, reserved, wallet, busy } = this.state
     const myPlots = plots.filter(plot => plot.owner === account)
 
     return (
       <div>
+        <p>My wallet: <strong>{Number(toEth(wallet)).toFixed(4)} ETH</strong></p>
         <section>
           <h2>My plots</h2>
           <button disabled={busy} onClick={() => this.send(m => m.buyPlot(), plotPrice)}>
@@ -229,11 +246,15 @@ class App extends Component {
         </section>
 
         <section>
-          <h2>My inventory</h2>
+          <h2>My crops</h2>
+          <p>Buy a crop, then sell it, or plant it and receive {toEth(PAYOUT)} ETH at harvest.</p>
           <div className="cards">
             {Object.keys(CROPS).map(crop =>
               <div className="card-box" key={crop}>
                 <h3>{CROPS[crop]}: {inventory[crop] || 0}</h3>
+                <button disabled={busy} onClick={() => this.send(m => m.buyCrop(crop), SEED_PRICE)}>
+                  Buy one ({toEth(SEED_PRICE)} ETH)
+                </button>
                 <form onSubmit={this.submit(get => {
                   const amount = get('amount')
                   const price = toWei(get('price'))
@@ -262,8 +283,15 @@ class App extends Component {
         {account === admin &&
           <section>
             <h2>Admin</h2>
-            <p>Collected: {toEth(balance)} ETH</p>
-            <button disabled={busy} onClick={() => this.send(m => m.withdraw())}>Withdraw</button>
+            <p>Contract: {toEth(balance)} ETH, of which {toEth(reserved)} ETH is promised to growing crops.</p>
+            <form onSubmit={this.submit(get => {
+              const amount = toWei(get('amount'))
+              this.send(m => m.fund(), amount)
+            })}>
+              <input name="amount" placeholder="ETH to add to the pool" required />
+              <button disabled={busy}>Fund pool</button>
+            </form>
+            <button disabled={busy} onClick={() => this.send(m => m.withdraw())}>Withdraw {toEth(this.freePool())} ETH</button>
             <form onSubmit={this.submit(get => {
               const price = toWei(get('price'))
               this.send(m => m.setPlotPrice(price))
